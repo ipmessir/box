@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class Cfg {
     static class U { String user = "", host = ""; int port = 443; Map<String, String> q = new HashMap<>(); }
@@ -26,14 +28,46 @@ final class Cfg {
         return Base64.decode(s, Base64.DEFAULT);
     }
 
+    static final Pattern LINK = Pattern.compile("(?i)(vless|vmess|trojan|ss)://[^\\s\"'<>]+");
+
+    static List<String> scan(String s) {
+        List<String> out = new ArrayList<>();
+        Matcher m = LINK.matcher(s);
+        while (m.find()) {
+            String x = m.group();
+            int i = x.indexOf("://");
+            x = x.substring(0, i).toLowerCase() + x.substring(i);
+            while (x.endsWith(",") || x.endsWith(";")) x = x.substring(0, x.length() - 1);
+            if (!out.contains(x)) out.add(x);
+        }
+        return out;
+    }
+
     static List<String> extract(String body) {
         body = body.trim();
-        if (!body.contains("://")) {
-            try { body = new String(b64(body), "UTF-8"); } catch (Exception e) { }
+        List<String> out = scan(body);
+        if (out.isEmpty()) {
+            try { out = scan(new String(b64(body), "UTF-8")); } catch (Exception e) { }
         }
-        List<String> out = new ArrayList<>();
-        for (String s : body.split("\\s+")) if (ok(s)) out.add(s);
         return out;
+    }
+
+    static String info(String l) {
+        try {
+            String sch = l.substring(0, l.indexOf("://")).toUpperCase();
+            if (l.startsWith("vmess://")) {
+                JSONObject j = vmessJson(l);
+                return sch + " · " + nz(j.optString("net"), "tcp") + ("tls".equals(j.optString("tls")) ? " · tls" : "");
+            }
+            if (l.startsWith("ss://")) return sch;
+            U u = parse(l);
+            String r = sch + " · " + nz(u.q.get("type"), "tcp");
+            String sec = nz(u.q.get("security"), "");
+            if (!sec.isEmpty() && !sec.equals("none")) r += " · " + sec;
+            return r;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     static JSONObject vmessJson(String l) throws Exception {
@@ -94,7 +128,7 @@ final class Cfg {
             for (InetAddress x : a) if (x instanceof Inet4Address) return x.getHostAddress();
             return a[0].getHostAddress();
         } catch (Exception e) {
-            throw new RuntimeException("آدرس سرور پیدا نشد: " + h);
+            throw new RuntimeException(Ui.t("err_dns") + ": " + h);
         }
     }
 
@@ -225,7 +259,7 @@ final class Cfg {
 
     static JSONObject full(String l) throws Exception {
         JSONObject in = new JSONObject().put("tag", "socks").put("listen", "127.0.0.1").put("port", 10808).put("protocol", "socks")
-                .put("settings", new JSONObject().put("udp", true).put("auth", "noauth"))
+                .put("settings", new JSONObject().put("udp", true).put("auth", "noauth").put("ip", "127.0.0.1"))
                 .put("sniffing", new JSONObject().put("enabled", true).put("destOverride", new JSONArray().put("http").put("tls")));
         JSONObject root = new JSONObject();
         root.put("log", new JSONObject().put("loglevel", "warning"));

@@ -16,11 +16,23 @@ public class VpnSvc extends VpnService {
     static volatile String err = "";
     static volatile Runnable cb;
     static final Handler H = new Handler(Looper.getMainLooper());
+    static final StringBuilder LOG = new StringBuilder();
 
     Process proc;
     ParcelFileDescriptor pfd;
     boolean tunOn = false;
     final StringBuilder tail = new StringBuilder();
+
+    static void log(String s) {
+        synchronized (LOG) {
+            LOG.append(s).append('\n');
+            if (LOG.length() > 8000) LOG.delete(0, LOG.length() - 8000);
+        }
+    }
+
+    static String logText() {
+        synchronized (LOG) { return LOG.toString(); }
+    }
 
     static void note() {
         Runnable r = cb;
@@ -51,26 +63,31 @@ public class VpnSvc extends VpnService {
 
     synchronized void begin(String link) {
         kill();
+        synchronized (LOG) { LOG.setLength(0); }
+        log("start: " + Cfg.name(link));
         try {
             File dir = getFilesDir();
             File cfg = new File(dir, "config.json");
             File yml = new File(dir, "tun.yml");
             write(cfg, Cfg.full(link).toString());
-            write(yml, "tunnel:\n  mtu: 1500\nsocks5:\n  port: 10808\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  log-level: warn\n");
+            write(yml, "tunnel:\n  mtu: 1500\n  ipv4: 172.19.0.2\nsocks5:\n  port: 10808\n  address: 127.0.0.1\n  udp: 'udp'\nmisc:\n  log-level: warn\n");
 
-            ProcessBuilder pb = new ProcessBuilder(getApplicationInfo().nativeLibraryDir + "/libxray.so", "run", "-c", cfg.getPath());
+            String bin = getApplicationInfo().nativeLibraryDir + "/libxray.so";
+            log("xray: " + bin + " exists=" + new File(bin).exists());
+            ProcessBuilder pb = new ProcessBuilder(bin, "run", "-c", cfg.getPath());
             pb.environment().put("XRAY_LOCATION_ASSET", dir.getPath());
             pb.redirectErrorStream(true);
-            tail.setLength(0);
+            synchronized (tail) { tail.setLength(0); }
             final Process p = pb.start();
             proc = p;
             new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                     String s;
                     while ((s = r.readLine()) != null) {
+                        log("[xray] " + s);
                         synchronized (tail) {
                             tail.append(s).append('\n');
-                            if (tail.length() > 400) tail.delete(0, tail.length() - 400);
+                            if (tail.length() > 300) tail.delete(0, tail.length() - 300);
                         }
                     }
                 } catch (Exception e) { }
@@ -80,7 +97,7 @@ public class VpnSvc extends VpnService {
             if (!p.isAlive()) {
                 String t;
                 synchronized (tail) { t = tail.toString().trim(); }
-                throw new Exception("Xray اجرا نشد: " + t);
+                throw new Exception(Ui.t("err_xray") + ": " + t);
             }
 
             Builder b = new Builder().setSession("Boxters").setMtu(1500)
@@ -88,14 +105,26 @@ public class VpnSvc extends VpnService {
                     .addDnsServer("1.1.1.1").addDnsServer("8.8.8.8");
             try { b.addDisallowedApplication(getPackageName()); } catch (Exception e) { }
             pfd = b.establish();
-            if (pfd == null) throw new Exception("مجوز VPN داده نشد");
+            if (pfd == null) throw new Exception(Ui.t("err_vpn"));
 
             TProxyService.TProxyStartService(yml.getPath(), pfd.getFd());
             tunOn = true;
             running = true;
-            busy = false;
+            log("connected");
+
+            new Thread(() -> {
+                try { p.waitFor(); } catch (Exception e) { }
+                if (proc == p && running) {
+                    String t;
+                    synchronized (tail) { t = tail.toString().trim(); }
+                    err = Ui.t("err_died") + (t.isEmpty() ? "" : ": " + t);
+                    log("xray exited");
+                    stopAll();
+                }
+            }).start();
         } catch (Throwable e) {
             String m = e.getMessage() == null ? e.toString() : e.getMessage();
+            log("error: " + e);
             kill();
             err = m.length() > 160 ? m.substring(0, 160) : m;
         }
@@ -110,10 +139,9 @@ public class VpnSvc extends VpnService {
             try { TProxyService.TProxyStopService(); } catch (Throwable t) { }
             tunOn = false;
         }
-        if (proc != null) {
-            proc.destroy();
-            proc = null;
-        }
+        Process x = proc;
+        proc = null;
+        if (x != null) x.destroy();
         if (pfd != null) {
             try { pfd.close(); } catch (Exception e) { }
             pfd = null;
