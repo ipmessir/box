@@ -45,10 +45,12 @@ jobs:
         run: |
           P=$RUNNER_TEMP/proj
           mkdir -p $P/src/main/java/com/boxters/app $P/src/main/java/hev/htproxy
-          cp MainActivity.java Cfg.java VpnSvc.java $P/src/main/java/com/boxters/app/
+          cp MainActivity.java Cfg.java VpnSvc.java Ui.java $P/src/main/java/com/boxters/app/
           cp TProxyService.java $P/src/main/java/hev/htproxy/
           cp AndroidManifest.xml $P/src/main/
-          cp -r res $P/src/main/res
+          mkdir -p $P/src/main/res/drawable $P/src/main/res/mipmap-anydpi-v26
+          cp ic_bg.xml ic_fg.xml $P/src/main/res/drawable/
+          cp ic_launcher.xml $P/src/main/res/mipmap-anydpi-v26/
           cp -r jniLibs $P/src/main/jniLibs
           cat > $P/settings.gradle <<'EOT'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
