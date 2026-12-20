@@ -15,7 +15,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      - name: Android SDK licenses and NDK
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -30,7 +34,6 @@ jobs:
 
       - name: Build tun2socks (native)
         run: |
-          sdkmanager --install "ndk;26.1.10909125"
           mkdir -p t/jni
           echo 'include $(call all-subdir-makefiles)' > t/jni/Android.mk
           git clone --recursive --depth 1 --shallow-submodules https://github.com/heiher/hev-socks5-tunnel t/jni/hev-socks5-tunnel
