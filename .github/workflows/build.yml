@@ -1,0 +1,106 @@
+name: Build Boxters APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android SDK licenses and NDK
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Download Xray core
+        run: |
+          mkdir -p jniLibs/arm64-v8a x
+          curl -fsSL -o x/x.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-android-arm64-v8a.zip
+          unzip -o x/x.zip xray -d x
+          cp x/xray jniLibs/arm64-v8a/libxray.so
+
+      - name: Build tun2socks (native)
+        run: |
+          mkdir -p t/jni
+          echo 'include $(call all-subdir-makefiles)' > t/jni/Android.mk
+          git clone --recursive --depth 1 --shallow-submodules https://github.com/heiher/hev-socks5-tunnel t/jni/hev-socks5-tunnel
+          cd t
+          "$ANDROID_HOME/ndk/26.1.10909125/ndk-build" -j4 APP_ABI=arm64-v8a APP_PLATFORM=android-26
+          cp "$(find libs -name libhev-socks5-tunnel.so | head -n1)" ../jniLibs/arm64-v8a/
+
+      - name: Prepare standard project layout
+        run: |
+          P=$RUNNER_TEMP/proj
+          mkdir -p $P/src/main/java/com/boxters/app $P/src/main/java/hev/htproxy
+          cp MainActivity.java Cfg.java VpnSvc.java $P/src/main/java/com/boxters/app/
+          cp TProxyService.java $P/src/main/java/hev/htproxy/
+          cp AndroidManifest.xml $P/src/main/
+          cp -r res $P/src/main/res
+          cp -r jniLibs $P/src/main/jniLibs
+          cat > $P/settings.gradle <<'EOT'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'Boxters'
+          EOT
+          cat > $P/gradle.properties <<'EOT'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          EOT
+          cat > $P/build.gradle <<'EOT'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.boxters.app'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.boxters.app'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+                  ndk { abiFilters 'arm64-v8a' }
+              }
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                      keepDebugSymbols += ['**/libxray.so']
+                  }
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      signingConfig signingConfigs.debug
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+              lint { abortOnError false; checkReleaseBuilds false }
+          }
+          EOT
+          echo "$P" > $RUNNER_TEMP/projpath
+
+      - name: Build APK
+        run: |
+          P=$(cat $RUNNER_TEMP/projpath)
+          gradle -p "$P" assembleRelease --no-daemon
+          mkdir -p out
+          cp $P/build/outputs/apk/release/*.apk out/Boxters.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Boxters-APK
+          path: out/Boxters.apk
